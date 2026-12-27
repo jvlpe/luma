@@ -1,0 +1,6 @@
+.toolchain/
+target/
+config.toml
+horario.txt
+[Ll]uma.exe
+preset-[123].txt
