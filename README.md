@@ -9,6 +9,7 @@ Luma controla el brillo físico por DDC/CI. Está escrita en Rust con Win32 y fu
 - Abre Luma desde el sol amarillo de la bandeja. Si el panel está abierto, Esc o un clic fuera lo ocultan.
 - Arrastra la barra superior para igualar todas las pantallas compatibles. Cuando sus valores difieren, la barra muestra la media aproximada. Las demás barras actúan por separado.
 - Usa la rueda sobre una barra para ajustar en pasos de 5 puntos. Las flechas ajustan el conjunto.
+- Gira la rueda encima del sol de la bandeja para ajustar el brillo general de 5 en 5. El control de rueda de la bandeja se registra al pasar sobre el icono y se retira al salir. No recoge pulsaciones del teclado.
 - P1, P2 y P3 guardan combinaciones independientes. Ajusta las pantallas y haz clic derecho en el botón que quieras sobrescribir. El clic izquierdo recupera los niveles de las pantallas coincidentes. Los archivos preset-1.txt, preset-2.txt y preset-3.txt se crean al guardar junto al EXE. Antes de guardar se usan los porcentajes de config.toml en orden noche, normal, dia.
 - El botón de actualizar vuelve a detectar los monitores. Si una pantalla no responde, comprueba DDC/CI en su menú físico. Clic derecho en el sol para salir.
 

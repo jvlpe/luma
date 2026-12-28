@@ -21,6 +21,53 @@ use windows_sys::{
     },
 };
 
+const SCROLL: u32 = WM_APP + 12;
+thread_local! {static HOOK:std::cell::Cell<HHOOK>=const{std::cell::Cell::new(null_mut())};static DEST:std::cell::Cell<HWND>=const{std::cell::Cell::new(null_mut())};}
+unsafe fn stop_hook() {
+    HOOK.with(|slot| {
+        let hook = slot.replace(null_mut());
+        if !hook.is_null() {
+            UnhookWindowsHookEx(hook);
+        }
+    });
+}
+unsafe fn hover(h: HWND) {
+    HOOK.with(|slot| {
+        if slot.get().is_null() {
+            let hook =
+                SetWindowsHookExW(WH_MOUSE_LL, Some(wheel_hook), GetModuleHandleW(null()), 0);
+            if !hook.is_null() {
+                slot.set(hook);
+                SetTimer(h, 8, 300, None);
+            }
+        }
+    });
+}
+unsafe fn over_icon(h: HWND, p: POINT) -> bool {
+    let mut id: NOTIFYICONIDENTIFIER = zeroed();
+    id.cbSize = size_of::<NOTIFYICONIDENTIFIER>() as u32;
+    id.hWnd = h;
+    id.uID = 1;
+    let mut r: RECT = zeroed();
+    Shell_NotifyIconGetRect(&id, &mut r) == 0
+        && p.x >= r.left
+        && p.x < r.right
+        && p.y >= r.top
+        && p.y < r.bottom
+}
+unsafe extern "system" fn wheel_hook(code: i32, msg: usize, data: isize) -> isize {
+    if code == 0 && msg as u32 == WM_MOUSEWHEEL {
+        let e = &*(data as *const MSLLHOOKSTRUCT);
+        let h = DEST.with(|d| d.get());
+        if !h.is_null()
+            && over_icon(h, e.pt)
+            && PostMessageW(h, SCROLL, (e.mouseData >> 16) as usize, 0) != 0
+        {
+            return 1;
+        }
+    }
+    CallNextHookEx(null_mut(), code, msg, data)
+}
 const TRAY: u32 = WM_APP + 10;
 const READY: u32 = WM_APP + 11;
 const W: i32 = 364;
@@ -91,6 +138,7 @@ struct App {
     fade: Option<Fade>,
     slots: [Levels; 3],
     saved: Option<usize>,
+    wheel: i32,
     section: u8,
     plan: Plan,
     due: Option<(usize, i32, usize)>,
@@ -870,6 +918,7 @@ unsafe extern "system" fn wnd(h: HWND, msg: u32, wp: usize, lp: isize) -> isize 
         };
         match msg {
             TRAY => match lp as u32 {
+                WM_MOUSEMOVE => hover(h),
                 WM_LBUTTONUP => {
                     if IsWindowVisible(h) != 0 {
                         ShowWindow(h, SW_HIDE);
@@ -881,6 +930,14 @@ unsafe extern "system" fn wnd(h: HWND, msg: u32, wp: usize, lp: isize) -> isize 
                 _ => {}
             },
             READY => app.receive(h),
+            SCROLL => {
+                app.wheel += wp as i16 as i32;
+                let n = app.wheel / 120;
+                app.wheel %= 120;
+                if n != 0 {
+                    app.change(h, 0, (app.mean() as i32 + n * 5).clamp(0, 100) as u32);
+                }
+            }
             WM_PAINT => app.paint(h),
             WM_ACTIVATE if wp & 65535 == 0 => {
                 app.drag = None;
@@ -898,6 +955,15 @@ unsafe extern "system" fn wnd(h: HWND, msg: u32, wp: usize, lp: isize) -> isize 
             WM_TIMER => {
                 KillTimer(h, wp);
                 match wp {
+                    8 => {
+                        let mut p: POINT = zeroed();
+                        if GetCursorPos(&mut p) != 0 && over_icon(h, p) {
+                            SetTimer(h, 8, 300, None);
+                        } else {
+                            stop_hook();
+                            app.wheel = 0;
+                        }
+                    }
                     6 => app.advance(h),
                     7 => {
                         app.saved = None;
@@ -1039,6 +1105,7 @@ fn main() {
             fade: None,
             slots: std::array::from_fn(read_slot),
             saved: None,
+            wheel: 0,
             section: 0,
             plan: Plan::load(),
             due: None,
@@ -1062,17 +1129,30 @@ fn main() {
         if args.iter().any(|a| a == "--show") {
             PostMessageW(h, WM_APP, 0, 0);
         }
+        DEST.with(|d| d.set(h));
         let mut msg: MSG = zeroed();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+        stop_hook();
         CloseHandle(mutex);
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn wheel_registration() {
+        unsafe {
+            hover_test();
+        }
+    }
+    unsafe fn hover_test() {
+        let hook = SetWindowsHookExW(WH_MOUSE_LL, Some(wheel_hook), GetModuleHandleW(null()), 0);
+        assert!(!hook.is_null());
+        assert_ne!(UnhookWindowsHookEx(hook), 0);
+    }
     #[test]
     fn slider_position() {
         assert_eq!(slider(-5), 0);
