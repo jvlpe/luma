@@ -60,7 +60,37 @@ fn presets() -> [u32; 3] {
     }
     v
 }
+type Levels = std::collections::BTreeMap<String, u32>;
+fn snapshot(displays: &[Screen]) -> Levels {
+    displays
+        .iter()
+        .filter(|d| d.online)
+        .map(|d| (d.key.clone(), d.level))
+        .collect()
+}
+fn slot(i: usize) -> PathBuf {
+    config().with_file_name(format!("preset-{}.txt", i + 1))
+}
+fn read_slot(i: usize) -> Levels {
+    fs::read_to_string(slot(i))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| {
+            let (k, v) = line.rsplit_once(' ')?;
+            Some((k.into(), v.parse::<u32>().ok()?.min(100)))
+        })
+        .collect()
+}
+struct Fade {
+    start: std::time::Instant,
+    levels: Levels,
+    target: u32,
+    seconds: f64,
+}
 struct App {
+    fade: Option<Fade>,
+    slots: [Levels; 3],
+    saved: Option<usize>,
     section: u8,
     plan: Plan,
     due: Option<(usize, i32, usize)>,
@@ -109,36 +139,108 @@ impl App {
         let (day, min, _) = clock();
         if let Some((d, m, i)) = self.due {
             if d == day && min == m {
-                self.presets = presets();
-                self.change(h, 0, self.presets[2 - i]);
+                self.cancel(h);
+                let target = self.plan.levels[i];
+                if self.plan.minutes == 0 {
+                    self.change(h, 0, target)
+                } else {
+                    self.fade = Some(Fade {
+                        start: std::time::Instant::now(),
+                        levels: snapshot(&self.displays),
+                        target,
+                        seconds: (self.plan.minutes * 60) as f64,
+                    });
+                    self.advance(h);
+                }
             }
         }
         self.arm(h);
+    }
+    unsafe fn cancel(&mut self, h: HWND) {
+        self.fade = None;
+        KillTimer(h, 6);
+        InvalidateRect(h, null(), 0);
+    }
+    unsafe fn advance(&mut self, h: HWND) {
+        let Some(f) = &self.fade else { return };
+        let t = f.start.elapsed().as_secs_f64() / f.seconds;
+        let values = f
+            .levels
+            .iter()
+            .map(|(k, a)| (k.clone(), interpolate(*a, f.target, t)))
+            .collect();
+        if t >= 1. {
+            self.cancel(h);
+        } else {
+            SetTimer(h, 6, (f.seconds * 10.).min(15000.) as u32, None);
+        }
+        self.apply(h, &values);
+    }
+    unsafe fn save_slot(&mut self, h: HWND, i: usize) {
+        let values = snapshot(&self.displays);
+        if values.is_empty() {
+            return;
+        }
+        let text: String = values.iter().map(|(k, v)| format!("{k} {v}\n")).collect();
+        let path = slot(i);
+        let tmp = path.with_extension("tmp");
+        self.error = fs::write(&tmp, text)
+            .and_then(|_| fs::rename(tmp, path))
+            .is_err();
+        if !self.error {
+            self.slots[i] = values;
+            self.saved = Some(i);
+            SetTimer(h, 7, 1600, None);
+        }
+        InvalidateRect(h, null(), 0);
     }
     unsafe fn edit(&mut self, h: HWND, x: i32, y: i32, wheel: i32) {
         let mut p = self.plan.clone();
         if (0..36).contains(&y) && (16..345).contains(&x) && wheel == 0 {
             let i = ((x - 16) / 47) as usize;
             p.days[i] = !p.days[i];
-        } else if (42..156).contains(&y) {
-            let i = ((y - 42) / 38) as usize;
-            if wheel != 0 {
-                p.shift(i, wheel * 15)
-            } else if x < 176 {
-                p.enabled[i] = !p.enabled[i]
-            } else if x < 214 {
-                p.shift(i, -15)
-            } else if (303..350).contains(&x) {
-                p.shift(i, 15)
+        } else if (42..130).contains(&y) {
+            let i = ((y - 42) / 44) as usize;
+            if x < 99 {
+                if wheel != 0 {
+                    return;
+                }
+                p.enabled[i] = !p.enabled[i];
+            } else if x < 218 {
+                let dir = if wheel != 0 {
+                    wheel
+                } else if x < 132 {
+                    -1
+                } else if x >= 184 {
+                    1
+                } else {
+                    return;
+                };
+                p.levels[i] = (p.levels[i] as i32 + dir * 5).clamp(0, 100) as u32;
+            } else {
+                let dir = if wheel != 0 {
+                    wheel
+                } else if x < 251 {
+                    -1
+                } else if x >= 312 {
+                    1
+                } else {
+                    return;
+                };
+                p.shift(i, dir * 15)
+            }
+        } else if (138..182).contains(&y) {
+            let dir = if wheel != 0 {
+                wheel
+            } else if (195..233).contains(&x) {
+                -1
+            } else if x >= 306 {
+                1
             } else {
                 return;
-            }
-        } else if (161..200).contains(&y) && wheel == 0 {
-            if x < 180 {
-                p.days = [true, true, true, true, true, false, false]
-            } else {
-                p.days = [true; 7]
-            }
+            };
+            let j = DUR.iter().position(|v| *v == p.minutes).unwrap() as i32;
+            p.minutes = DUR[(j + dir).clamp(0, DUR.len() as i32 - 1) as usize];
         } else if y < 0 && wheel == 0 {
             p.active = !p.active
         } else {
@@ -146,6 +248,7 @@ impl App {
         }
         self.error = p.save().is_err();
         if !self.error {
+            self.cancel(h);
             self.plan = p;
             self.arm(h);
         }
@@ -187,11 +290,24 @@ impl App {
         InvalidateRect(h, null(), 0);
     }
     unsafe fn change(&mut self, h: HWND, row: usize, v: u32) {
+        self.cancel(h);
+        let values = self
+            .displays
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| row == 0 || row == i + 1)
+            .map(|(_, d)| (d.key.clone(), v))
+            .collect();
+        self.apply(h, &values);
+    }
+    unsafe fn apply(&mut self, h: HWND, values: &Levels) {
         let mut changes = vec![];
-        for (i, d) in self.displays.iter_mut().enumerate() {
-            if d.online && (row == 0 || row == i + 1) && d.level != v {
-                d.level = v;
-                changes.push((d.key.clone(), v));
+        for d in &mut self.displays {
+            if let Some(&v) = values.get(&d.key) {
+                if d.online && d.level != v {
+                    d.level = v;
+                    changes.push((d.key.clone(), v));
+                }
             }
         }
         if changes.is_empty() {
@@ -295,6 +411,16 @@ impl App {
     unsafe fn input(&mut self, h: HWND, msg: u32, lp: isize) {
         let x = ((lp as i16) as f32 / self.scale).round() as i32;
         let y = (((lp >> 16) as i16) as f32 / self.scale).round() as i32;
+        if msg == WM_RBUTTONUP {
+            if (150..186).contains(&y) {
+                for i in 0..3 {
+                    if (16 + 112 * i..121 + 112 * i).contains(&x) {
+                        self.save_slot(h, i as usize);
+                    }
+                }
+            }
+            return;
+        }
         if msg == WM_LBUTTONDOWN {
             if y < 58 {
                 if x >= 310 {
@@ -322,7 +448,14 @@ impl App {
             if (150..186).contains(&y) {
                 for i in 0..3 {
                     if (16 + 112 * i..121 + 112 * i).contains(&x) {
-                        self.change(h, 0, self.presets[i as usize]);
+                        let k = i as usize;
+                        let values = self.slots[k].clone();
+                        if values.is_empty() {
+                            self.change(h, 0, self.presets[k]);
+                        } else {
+                            self.cancel(h);
+                            self.apply(h, &values);
+                        }
                     }
                 }
                 return;
@@ -438,12 +571,37 @@ impl App {
         let count = self.displays.iter().filter(|d| d.online).count();
         if self.error {
             text("Error al guardar", 117, 19, 145, 13, GOLD, false, false);
+        } else if let Some(i) = self.saved {
+            text(
+                &format!("P{} guardado", i + 1),
+                116,
+                19,
+                148,
+                13,
+                GOLD,
+                false,
+                true,
+            );
+        } else if self.fade.is_some() {
+            text("En transición", 116, 19, 148, 13, GOLD, false, false);
         } else if let Some((d, m, _)) = self.due {
             text(
                 &format!("Próx. {} {}", LABELS[d], time(m)),
                 116,
                 19,
                 148,
+                13,
+                MUTED,
+                false,
+                false,
+            );
+        }
+        if self.due.is_none() && !self.error && self.saved.is_none() {
+            text(
+                "Clic dcho. para grabar",
+                115,
+                19,
+                149,
                 13,
                 MUTED,
                 false,
@@ -502,12 +660,27 @@ impl App {
         let y = 150;
         for i in 0..3 {
             let x = 16 + i * 112;
-            let v = self.presets[i as usize];
-            let active = count > 0 && !mixed && mean == v;
+            let k = i as usize;
+            let levels = &self.slots[k];
+            let v = levels.values().next().copied().unwrap_or(self.presets[k]);
+            let label = if levels.values().any(|a| *a != v) {
+                "Varios".to_owned()
+            } else {
+                format!("{v}%")
+            };
+            let active = count > 0
+                && if levels.is_empty() {
+                    !mixed && mean == v
+                } else {
+                    self.displays
+                        .iter()
+                        .filter(|d| d.online)
+                        .all(|d| levels.get(&d.key) == Some(&d.level))
+                };
             rect(x, y, 105, 36, 14, if active { 0x473b26 } else { PANEL });
             text(
-                &format!("{}  {}%", ["Noche", "Normal", "Día"][i as usize], v),
-                x + 11,
+                &format!("P{}    {}", i + 1, label),
+                x + 17,
                 y + 7,
                 89,
                 13,
@@ -566,46 +739,64 @@ impl App {
                     true,
                 );
             }
-            for i in 0..3 {
-                let y = 322 + i as i32 * 38;
+            let button = |x, y, label: &str| {
+                rect(x, y + 3, 30, 31, 12, PANEL);
+                text(label, x + 8, y + 4, 22, 19, WHITE, false, false);
+            };
+            for i in 0..2 {
+                let y = 322 + i as i32 * 44;
                 let on = self.plan.enabled[i];
-                rect(20, y + 10, 17, 17, 6, if on { GOLD } else { 0x454751 });
+                rect(18, y + 10, 17, 17, 6, if on { GOLD } else { 0x454751 });
                 if on {
-                    text("✓", 22, y + 7, 18, 14, BG, false, true);
+                    text("✓", 20, y + 7, 18, 14, BG, false, true);
+                }
+                let color = if on { WHITE } else { MUTED };
+                text(["Día", "Noche"][i], 43, y + 7, 55, 14, color, false, true);
+                for x in [100, 220] {
+                    button(x, y, "−");
+                    button(x + if x == 100 { 85 } else { 95 }, y, "+");
                 }
                 text(
-                    &format!(
-                        "{}  {}%",
-                        ["Día", "Normal", "Noche"][i],
-                        self.presets[2 - i]
-                    ),
-                    48,
-                    y + 7,
-                    125,
-                    14,
-                    if on { WHITE } else { MUTED },
-                    false,
+                    &format!("{}%", self.plan.levels[i]),
+                    133,
+                    y + 6,
+                    44,
+                    15,
+                    if on { GOLD } else { MUTED },
+                    true,
                     true,
                 );
-                for (x, label) in [(179, "−"), (306, "+")] {
-                    rect(x, y + 3, 36, 31, 12, PANEL);
-                    text(label, x + 11, y + 4, 26, 19, WHITE, false, false);
-                }
                 text(
                     &time(self.plan.times[i]),
-                    237,
-                    y + 5,
-                    68,
-                    17,
-                    if on { WHITE } else { MUTED },
+                    261,
+                    y + 6,
+                    53,
+                    15,
+                    color,
                     false,
                     true,
                 );
             }
-            for (x, title) in [(16, "Lunes a viernes"), (184, "Todos los días")] {
-                rect(x, 442, 162, 32, 12, PANEL);
-                text(title, x + 32, 447, 126, 14, WHITE, false, true);
-            }
+            rect(20, 411, 324, 1, 0, 0x35373f);
+            text("Transición gradual", 20, 429, 171, 15, WHITE, false, true);
+            button(197, 424, "−");
+            button(315, 424, "+");
+            let duration = if self.plan.minutes == 0 {
+                "Inmediata".into()
+            } else {
+                format!("{} min", self.plan.minutes)
+            };
+            text(&duration, 235, 431, 71, 14, GOLD, false, true);
+            text(
+                "Empieza a la hora indicada",
+                20,
+                456,
+                320,
+                13,
+                MUTED,
+                false,
+                false,
+            );
         }
         BitBlt(dst, 0, 0, width, height, dc, 0, 0, SRCCOPY);
         SelectObject(dc, old);
@@ -670,6 +861,11 @@ unsafe extern "system" fn wnd(h: HWND, msg: u32, wp: usize, lp: isize) -> isize 
             WM_TIMER => {
                 KillTimer(h, wp);
                 match wp {
+                    6 => app.advance(h),
+                    7 => {
+                        app.saved = None;
+                        InvalidateRect(h, null(), 0);
+                    }
                     5 => app.tick(h),
                     2 => {
                         let _ = app.tx.send(Job::Verify(app.seq));
@@ -679,7 +875,7 @@ unsafe extern "system" fn wnd(h: HWND, msg: u32, wp: usize, lp: isize) -> isize 
                     _ => {}
                 }
             }
-            WM_LBUTTONUP | WM_LBUTTONDOWN | WM_MOUSEMOVE => app.input(h, msg, lp),
+            WM_RBUTTONUP | WM_LBUTTONUP | WM_LBUTTONDOWN | WM_MOUSEMOVE => app.input(h, msg, lp),
             WM_MOUSEWHEEL | WM_KEYDOWN => {
                 if msg == WM_KEYDOWN && wp == VK_ESCAPE as usize {
                     ShowWindow(h, SW_HIDE);
@@ -803,6 +999,9 @@ fn main() {
             })
         });
         let mut app = App {
+            fade: None,
+            slots: std::array::from_fn(read_slot),
+            saved: None,
             section: 0,
             plan: Plan::load(),
             due: None,

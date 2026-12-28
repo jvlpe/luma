@@ -23,16 +23,20 @@ pub fn time(m: i32) -> String {
 pub struct Plan {
     pub active: bool,
     pub days: [bool; 7],
-    pub times: [i32; 3],
-    pub enabled: [bool; 3],
+    pub times: [i32; 2],
+    pub enabled: [bool; 2],
+    pub levels: [u32; 2],
+    pub minutes: i32,
 }
 impl Default for Plan {
     fn default() -> Self {
         Self {
             active: false,
             days: [true; 7],
-            times: [480, 1080, 1320],
-            enabled: [true; 3],
+            times: [480, 1320],
+            enabled: [true; 2],
+            levels: [80, 10],
+            minutes: 15,
         }
     }
 }
@@ -44,30 +48,50 @@ impl Plan {
             .unwrap_or_default()
     }
     fn parse(s: &str) -> Option<Self> {
-        let mut i = s.split_whitespace();
+        let modern = s.starts_with("v2 ");
+        let mut i = s.trim_start_matches("v2 ").split_whitespace();
         let mut p = Self::default();
         p.active = i.next()?.parse().ok()?;
         for v in &mut p.days {
             *v = i.next()?.parse().ok()?;
         }
-        for j in 0..3 {
+        for j in 0..2 {
+            if j == 1 && !modern {
+                i.next()?;
+                i.next()?;
+            }
             p.enabled[j] = i.next()?.parse().ok()?;
             p.times[j] = i.next()?.parse().ok()?;
             if !(0..1440).contains(&p.times[j]) || p.times[..j].contains(&p.times[j]) {
                 return None;
             }
         }
+        if modern {
+            for v in &mut p.levels {
+                *v = i.next()?.parse().ok()?;
+                if *v > 100 {
+                    return None;
+                }
+            }
+            p.minutes = i.next()?.parse().ok()?;
+            if !DUR.contains(&p.minutes) {
+                return None;
+            }
+        }
         Some(p)
     }
     fn encode(&self) -> String {
-        let mut s = format!("{}\n", self.active);
+        let mut s = format!("v2 {}\n", self.active);
         for d in self.days {
             s.push_str(&format!("{d} "));
         }
-        for i in 0..3 {
+        for i in 0..2 {
             s.push_str(&format!("\n{} {}", self.enabled[i], self.times[i]));
         }
-        s
+        format!(
+            "{s}\n{} {} {}",
+            self.levels[0], self.levels[1], self.minutes
+        )
     }
     pub fn save(&self) -> std::io::Result<()> {
         let path = config().with_file_name("horario.txt");
@@ -92,7 +116,7 @@ impl Plan {
         (0..=7)
             .filter(|n| self.days[(day + *n) % 7])
             .flat_map(|n| {
-                (0..3)
+                (0..2)
                     .filter(|i| self.enabled[*i])
                     .map(move |i| (n as i32 * 1440 + self.times[i] - minute, i))
             })
@@ -100,15 +124,32 @@ impl Plan {
             .min()
     }
 }
+pub const DUR: [i32; 8] = [0, 1, 5, 10, 15, 20, 30, 60];
+pub fn interpolate(a: u32, b: u32, t: f64) -> u32 {
+    (a as f64 + (b as f64 - a as f64) * t.clamp(0., 1.)).round() as u32
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn transition() {
+        assert_eq!(interpolate(80, 10, 0.5), 45);
+        assert_eq!(interpolate(10, 80, 1.1), 80);
+        assert_eq!(interpolate(30, 85, 0.), 30);
+    }
+    #[test]
+    fn legacy() {
+        let p =
+            Plan::parse("false true true true true true true true true 480 true 1080 true 1320")
+                .unwrap();
+        assert_eq!(p, Plan::default());
+    }
     #[test]
     fn week() {
         let mut p = Plan::default();
         assert_eq!(p.next(0, 0), None);
         p.active = true;
-        assert_eq!(p.next(0, 480), Some((600, 1)));
+        assert_eq!(p.next(0, 480), Some((840, 1)));
         p.days = [false; 7];
         assert_eq!(p.next(3, 0), None);
         p.days[0] = true;
@@ -119,7 +160,7 @@ mod tests {
     #[test]
     fn midnight() {
         let mut p = Plan::default();
-        p.times = [0, 15, 120];
+        p.times = [0, 15];
         p.shift(0, 15);
         assert_eq!(p.times[0], 30);
         p.shift(1, -15);
