@@ -1,43 +1,102 @@
-# Luma
+<h1 align="center">☀️ Luma</h1>
 
-Hice Luma en una tarde con ayuda de IA. Quería ajustar el brillo de todos mis monitores desde la bandeja de Windows con una aplicación ligera y portable.
+<p align="center"><strong>Control de brillo para varios monitores desde la bandeja de Windows.</strong></p>
 
-Luma controla el brillo físico por DDC/CI. Está escrita en Rust con Win32 y funciona sin conexión.
+<p align="center">
+  <a href="#compilar-en-windows">Compilar</a> ·
+  <a href="#uso">Uso</a> ·
+  <a href="#archivos-y-configuración">Configuración</a>
+</p>
+
+<p align="center">
+  <img src="docs/panel.png" width="364" alt="Panel compacto de Luma con el control de brillo general y tres presets">
+</p>
+
+Hice Luma en una tarde con ayuda de IA. Quería cambiar el brillo de mis cuatro pantallas con un solo gesto y tener el control de cada una cerca cuando lo necesitara. El resultado es una aplicación portable para Windows x64, escrita en Rust con Win32, que controla el brillo físico mediante DDC/CI y funciona sin conexión.
+
+## Capturas
+
+| Controles por pantalla | Calendario semanal |
+| :---: | :---: |
+| <img src="docs/pantallas.png" width="320" alt="Luma con cuatro monitores y un deslizador independiente para cada uno"> | <img src="docs/calendario.png" width="320" alt="Calendario de Luma con los días de la semana, los modos Día y Noche y la duración de la transición"> |
 
 ## Uso
 
-- Abre Luma desde el sol amarillo de la bandeja. Si el panel está abierto, Esc o un clic fuera lo ocultan.
-- Arrastra la barra superior para igualar todas las pantallas compatibles. Cuando sus valores difieren, la barra muestra la media aproximada. Las demás barras actúan por separado.
-- Usa la rueda sobre una barra para ajustar en pasos de 5 puntos. Las flechas ajustan el conjunto.
-- Gira la rueda encima del sol de la bandeja para ajustar el brillo general de 5 en 5. El control de rueda de la bandeja se registra al pasar sobre el icono y se retira al salir. No recoge pulsaciones del teclado.
-- P1, P2 y P3 guardan combinaciones independientes. Ajusta las pantallas y haz clic derecho en el botón que quieras sobrescribir. El clic izquierdo recupera los niveles de las pantallas coincidentes. Los archivos preset-1.txt, preset-2.txt y preset-3.txt se crean al guardar junto al EXE. Antes de guardar se usan los porcentajes de config.toml en orden noche, normal, dia.
-- El botón de actualizar vuelve a detectar los monitores. Si una pantalla no responde, comprueba DDC/CI en su menú físico. Clic derecho en el sol para salir.
+| Acción | Cómo hacerlo |
+| --- | --- |
+| Cambiar el brillo de todo el conjunto | Gira la rueda sobre el sol de la bandeja o arrastra el deslizador superior. La rueda cambia el brillo en pasos de 5 puntos. |
+| Ajustar un solo monitor | Abre **Pantallas** y usa el deslizador de ese monitor. La barra superior muestra la media aproximada cuando los niveles difieren. |
+| Guardar y aplicar un preset | Haz clic derecho en **P1**, **P2** o **P3** para guardar el nivel de cada monitor. Haz clic izquierdo en ese mismo botón para recuperarlo. |
+| Automatizar el brillo | Abre **Calendario**, elige los días y configura la hora y el porcentaje de **Día** y **Noche**. Enciende el interruptor para activar el horario. |
+| Detectar de nuevo los monitores | Usa el botón de actualizar del panel o **Detectar pantallas** en el menú del icono. |
 
-## Panel y calendario semanal
+Abre el panel desde el icono del sol. Pulsa **Esc** o haz clic fuera para ocultarlo. Para cerrar la aplicación, haz clic derecho en el icono y elige **Salir**.
 
-Pulsa Pantallas para desplegar las barras individuales. Pulsa Calendario para editar la programación y usa su interruptor para activarla o ponerla en pausa. Marca los días deseados. Día y Noche tienen casillas, brillo y hora independientes de los presets manuales. Usa los botones o la rueda sobre cada valor. El porcentaje cambia en pasos de 5 y la hora en pasos de 15 minutos.
+El calendario usa la hora local y empieza cada transición a la hora indicada. Elige **Inmediata** para aplicar el brillo de golpe. Si cambias el brillo a mano durante una transición, Luma la cancela. Los cambios programados que se pierden con el equipo apagado no se recuperan al iniciar.
 
-La transición empieza a la hora local elegida y lleva cada monitor desde su nivel hasta el objetivo durante el tiempo indicado. Elige Inmediata para omitir la transición. Un ajuste manual o una modificación del horario cancela la transición en curso. No se recuperan eventos perdidos con el equipo apagado. El archivo horario.txt se guarda al editar y admite la lectura de la versión anterior ignorando el antiguo modo intermedio.
+### Monitores compatibles
 
-## Portabilidad
+El monitor debe admitir **DDC/CI** para que Luma pueda leer y cambiar su brillo. Si una pantalla no responde, comprueba que DDC/CI está activado en el menú físico del monitor y vuelve a detectar las pantallas. Los adaptadores y bases pueden afectar a la comunicación. Si usas uno, prueba una conexión directa.
 
-Guarda Luma.exe en una carpeta de tu elección. Para personalizar los valores iniciales, crea config.toml junto al ejecutable. Se puede ejecutar el EXE solo con los valores predeterminados 10, 30 y 80. Para iniciar Luma con Windows, abre `shell:startup` y crea allí un acceso directo a `Luma.exe --tray`. Si mueves el programa, actualiza el destino y el directorio de trabajo. Para quitar el inicio automático, elimina ese acceso directo. Para retirar el programa, sal desde la bandeja y borra la carpeta portable.
+## Compilar en Windows
 
---show abre el panel. --probe seguido de la ruta a un archivo nuevo guarda un diagnóstico de solo lectura de los monitores.
+El repositorio distribuye el código fuente. La compilación genera un `luma.exe` portable para Windows x64.
 
-## Compilar
+1. Clona el repositorio y entra en su carpeta.
 
-En Windows x64, prepara Rust mediante Rustup y LLVM-MinGW. El script usa Rustup y Cargo en `.toolchain/cargo/bin`, su directorio de toolchains en `.toolchain/rustup` y los binarios de LLVM-MinGW en `.toolchain/mingw64/bin`.
+   ```powershell
+   git clone https://github.com/jvlpe/luma.git
+   cd luma
+   New-Item -ItemType Directory -Force .toolchain | Out-Null
+   ```
 
-Con esas rutas preparadas, ejecuta desde la raíz en PowerShell para instalar el destino y descargar las dependencias iniciales:
+2. Descarga Rustup para Windows x64 y guárdalo como `.toolchain/rustup-init.exe`. [Descargar Rustup](https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-gnu/rustup-init.exe)
+3. Descarga el ZIP de **LLVM-MinGW UCRT para Windows x86_64**. Extrae su carpeta y ponla en `.toolchain/mingw64`. Comprueba que `bin/x86_64-w64-mingw32-clang.exe` queda directamente dentro de esa carpeta. [Descargar LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases)
+4. Ejecuta estos comandos desde la raíz del proyecto. Rustup y Cargo se guardarán dentro de `.toolchain`.
 
-```powershell
-$env:RUSTUP_HOME = "$PWD\.toolchain\rustup"
-$env:CARGO_HOME = "$PWD\.toolchain\cargo"
-& "$env:CARGO_HOME\bin\rustup.exe" default stable
-& "$env:CARGO_HOME\bin\rustup.exe" target add x86_64-pc-windows-gnullvm
-& "$env:CARGO_HOME\bin\cargo.exe" fetch --locked --target x86_64-pc-windows-gnullvm
-.\compilar.ps1
+   ```powershell
+   $env:RUSTUP_HOME = "$PWD\.toolchain\rustup"
+   $env:CARGO_HOME = "$PWD\.toolchain\cargo"
+
+   .\.toolchain\rustup-init.exe -y --no-modify-path --default-host x86_64-pc-windows-gnu --default-toolchain stable --profile minimal
+
+   $target = "x86_64-pc-windows-gnullvm"
+   & "$env:CARGO_HOME\bin\rustup.exe" target add $target
+   & "$env:CARGO_HOME\bin\cargo.exe" fetch --locked --target $target
+
+   powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\compilar.ps1
+   ```
+
+   El script compila el icono, ejecuta las pruebas unitarias y genera `target/x86_64-pc-windows-gnullvm/release/luma.exe`. La prueba que requiere cuatro monitores físicos se omite en la ejecución habitual.
+
+5. Copia `luma.exe` a una carpeta en la que puedas escribir y ábrelo. Aparecerá el sol en la bandeja de Windows.
+
+## Archivos y configuración
+
+Luma guarda sus ajustes junto al ejecutable. Puedes llevarte toda la carpeta a otro equipo.
+
+| Archivo | Contenido |
+| --- | --- |
+| `config.toml` | Opcional. Define los valores iniciales de P1, P2 y P3 mientras esos botones no tengan un preset guardado. |
+| `preset-1.txt`, `preset-2.txt`, `preset-3.txt` | Niveles por monitor. Cada archivo se crea cuando guardas el preset correspondiente. |
+| `horario.txt` | Programación semanal. Se crea cuando editas el calendario. |
+
+Si quieres definir tus propios valores iniciales, crea `config.toml` junto a `luma.exe`. El orden de P1, P2 y P3 es `noche`, `normal` y `dia`.
+
+```toml
+noche = 10
+normal = 30
+dia = 80
 ```
 
-El script genera el icono, ejecuta las pruebas unitarias y deja el ejecutable en `target/x86_64-pc-windows-gnullvm/release/luma.exe`. La prueba manual de los cuatro monitores queda fuera de la ejecución habitual.
+### Iniciar con Windows
+
+Pulsa **Win + R**, escribe `shell:startup` y crea en esa carpeta un acceso directo a `luma.exe` con el argumento `--tray`. Borra el acceso directo si quieres desactivar el inicio automático.
+
+`--show` abre el panel al iniciar. Desde la carpeta del ejecutable, `.\luma.exe --probe .\monitores.txt` guarda un diagnóstico de solo lectura. Usa un nombre de salida nuevo.
+
+## Código y licencia
+
+`src/main.rs` contiene la interfaz Win32 y la bandeja. `src/display.rs` se encarga de detectar los monitores y comunicarse con ellos. `src/calendar.rs` gestiona el horario y las transiciones.
+
+Licencia [MIT](LICENSE).
