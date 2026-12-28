@@ -3,6 +3,7 @@
 <p align="center"><strong>Control de brillo para varios monitores desde la bandeja de Windows.</strong></p>
 
 <p align="center">
+  <a href="https://github.com/jvlpe/luma/releases/latest/download/Luma.exe">Descargar Luma.exe</a> ·
   <a href="#compilar-en-windows">Compilar</a> ·
   <a href="#uso">Uso</a> ·
   <a href="#archivos-y-configuración">Configuración</a>
@@ -40,7 +41,7 @@ El monitor debe admitir **DDC/CI** para que Luma pueda leer y cambiar su brillo.
 
 ## Compilar en Windows
 
-El repositorio distribuye el código fuente. La compilación genera un `luma.exe` portable para Windows x64.
+Puedes descargar el ejecutable portable desde la [última release](https://github.com/jvlpe/luma/releases/latest) o generar tu propio `luma.exe` para Windows x64 con estos pasos.
 
 1. Clona el repositorio y entra en su carpeta.
 
