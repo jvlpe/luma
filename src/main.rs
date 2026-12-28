@@ -551,8 +551,45 @@ impl App {
                 if f > 1 {
                     rect(26, y - 3, f, 6, 6, GOLD)
                 }
-                rect(26 + f - 8, y - 8, 16, 16, 16, GOLD);
-                rect(26 + f - 4, y - 4, 8, 8, 8, 0xfff0cf);
+                let radius = 8.5 * self.scale;
+                let r = radius.ceil() as i32;
+                let mix = |a: u32, b: u32, t: f32| {
+                    let mut c = 0u32;
+                    for shift in [0u32, 8, 16] {
+                        let u = ((a >> shift) & 255) as f32;
+                        let v = ((b >> shift) & 255) as f32;
+                        c |= ((u + (v - u) * t.clamp(0., 1.)).round() as u32) << shift;
+                    }
+                    c
+                };
+                for j in -r..=r {
+                    for i in -r..=r {
+                        let dist = ((i * i + j * j) as f32).sqrt();
+                        if dist >= radius + 0.5 {
+                            continue;
+                        }
+                        let base = if j.abs() <= px(3)
+                            && px(26 + f) + i >= px(26)
+                            && px(26 + f) + i <= px(338)
+                        {
+                            if i < 0 {
+                                GOLD
+                            } else {
+                                0x44464f
+                            }
+                        } else if y == 118 {
+                            PANEL
+                        } else {
+                            BG
+                        };
+                        let c = mix(
+                            mix(base, GOLD, radius + 0.5 - dist),
+                            0xfff4db,
+                            4.6 * self.scale + 0.5 - dist,
+                        );
+                        SetPixelV(dc, px(26 + f) + i, px(y) + j, rgb(c));
+                    }
+                }
             }
         };
         rect(0, 0, W, self.height(), 0, BG);
