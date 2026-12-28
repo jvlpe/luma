@@ -10,6 +10,15 @@ Control de brillo físico DDC/CI para Windows x64, escrito en Rust con Win32. Si
 - Cambia noche, normal y dia en config.toml junto al ejecutable. Usa enteros de 0 a 100. Vuelve a abrir el panel para recargar. Al iniciar se lee el brillo actual sin aplicar ningún perfil.
 - El botón de actualizar vuelve a detectar los monitores. Si una pantalla no responde, comprueba DDC/CI en su menú físico. Clic derecho en el sol para salir.
 
+## Panel y calendario semanal
+
+El panel abre plegado. Pulsa Pantallas para mostrar las barras individuales. Pulsa Calendario para editar la programación, o usa el interruptor de la derecha para activarla o ponerla en pausa.
+
+Los días resaltados comparten el mismo horario. Los botones inferiores seleccionan los días laborables o toda la semana. Cada casilla habilita un preset. Los botones + y − y la rueda sobre una hora la ajustan en pasos de 15 minutos. No se repiten horas. Si ningún día o preset está seleccionado, no hay cambios automáticos.
+
+Luma muestra el próximo cambio en la cabecera. Usa la hora local y aplica los presets a todas las pantallas disponibles. Puedes ajustar el brillo manualmente hasta la siguiente hora programada. Los cambios perdidos con el equipo apagado o suspendido no se recuperan al iniciar. El archivo horario.txt se crea junto al EXE solo al editar el calendario. Consérvalo si quieres trasladar tus horarios.
+
+
 ## Portabilidad
 
 La carpeta portable puede contener Luma.exe y config.toml. Se puede ejecutar el EXE solo con los valores predeterminados 10, 30 y 80. El acceso directo Luma.lnk de shell:startup ejecuta Luma.exe --tray al iniciar sesión. Si mueves el programa, actualiza el destino y el directorio de trabajo. Para quitar el inicio automático, elimina ese acceso directo. Para retirar el programa, sal desde la bandeja y borra la carpeta portable.

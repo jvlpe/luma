@@ -1,5 +1,7 @@
 #![windows_subsystem = "windows"]
+mod calendar;
 mod display;
+use calendar::*;
 use display::{Job, Screen};
 use std::{
     cell::RefCell,
@@ -59,6 +61,10 @@ fn presets() -> [u32; 3] {
     v
 }
 struct App {
+    section: u8,
+    plan: Plan,
+    due: Option<(usize, i32, usize)>,
+    error: bool,
     tx: Sender<Job>,
     rx: Receiver<(u64, Vec<Screen>)>,
     seq: u64,
@@ -77,7 +83,73 @@ impl App {
         (n as f32 * self.scale).round() as i32
     }
     fn height(&self) -> i32 {
-        208 + 56 * self.displays.len().max(1) as i32
+        292 + self.extra() + if self.section == 2 { 202 } else { 0 }
+    }
+    fn extra(&self) -> i32 {
+        if self.section == 1 {
+            56 * self.displays.len().max(1) as i32
+        } else {
+            0
+        }
+    }
+    unsafe fn arm(&mut self, h: HWND) {
+        KillTimer(h, 5);
+        let (d, m, ms) = clock();
+        self.due = self.plan.next(d, m).map(|(delta, i)| {
+            SetTimer(h, 5, (delta * 60000 - ms + 150) as u32, None);
+            (
+                (d + ((m + delta) / 1440) as usize) % 7,
+                self.plan.times[i],
+                i,
+            )
+        });
+        InvalidateRect(h, null(), 0);
+    }
+    unsafe fn tick(&mut self, h: HWND) {
+        let (day, min, _) = clock();
+        if let Some((d, m, i)) = self.due {
+            if d == day && min == m {
+                self.presets = presets();
+                self.change(h, 0, self.presets[2 - i]);
+            }
+        }
+        self.arm(h);
+    }
+    unsafe fn edit(&mut self, h: HWND, x: i32, y: i32, wheel: i32) {
+        let mut p = self.plan.clone();
+        if (0..36).contains(&y) && (16..345).contains(&x) && wheel == 0 {
+            let i = ((x - 16) / 47) as usize;
+            p.days[i] = !p.days[i];
+        } else if (42..156).contains(&y) {
+            let i = ((y - 42) / 38) as usize;
+            if wheel != 0 {
+                p.shift(i, wheel * 15)
+            } else if x < 176 {
+                p.enabled[i] = !p.enabled[i]
+            } else if x < 214 {
+                p.shift(i, -15)
+            } else if (303..350).contains(&x) {
+                p.shift(i, 15)
+            } else {
+                return;
+            }
+        } else if (161..200).contains(&y) && wheel == 0 {
+            if x < 180 {
+                p.days = [true, true, true, true, true, false, false]
+            } else {
+                p.days = [true; 7]
+            }
+        } else if y < 0 && wheel == 0 {
+            p.active = !p.active
+        } else {
+            return;
+        }
+        self.error = p.save().is_err();
+        if !self.error {
+            self.plan = p;
+            self.arm(h);
+        }
+        InvalidateRect(h, null(), 0);
     }
     fn mean(&self) -> u32 {
         let (sum, n) = self
@@ -146,7 +218,13 @@ impl App {
         let area = mi.rcWork;
         let (width, height, margin) = (self.px(W), self.px(self.height()), self.px(10));
         let x = area.right - width - margin;
-        let y = if p.y < (area.top + area.bottom) / 2 {
+        let mut old: RECT = zeroed();
+        GetWindowRect(h, &mut old);
+        let y = if if show {
+            p.y < (area.top + area.bottom) / 2
+        } else {
+            old.top - area.top <= area.bottom - old.bottom
+        } {
             area.top + margin
         } else {
             area.bottom - height - margin
@@ -159,6 +237,7 @@ impl App {
         InvalidateRect(h, null(), 0);
     }
     unsafe fn open(&mut self, h: HWND) {
+        self.section = 0;
         self.presets = presets();
         self.place(h, true);
         self.scan(h);
@@ -207,8 +286,8 @@ impl App {
     fn row(&self, y: i32) -> Option<usize> {
         if (68..138).contains(&y) {
             Some(0)
-        } else if y >= 148 && y < 148 + self.displays.len() as i32 * 56 {
-            Some(((y - 148) / 56 + 1) as usize)
+        } else if self.section == 1 && y >= 236 && y < 236 + self.displays.len() as i32 * 56 {
+            Some(((y - 236) / 56 + 1) as usize)
         } else {
             None
         }
@@ -225,7 +304,22 @@ impl App {
                 }
                 return;
             }
-            if y >= self.height() - 52 {
+            let cy = 236 + self.extra();
+            if (196..236).contains(&y) || (cy..cy + 44).contains(&y) {
+                if y >= cy && x >= 208 {
+                    self.edit(h, x, -1, 0);
+                    return;
+                }
+                let next = if y < 236 { 1 } else { 2 };
+                self.section = if self.section == next { 0 } else { next };
+                self.place(h, false);
+                return;
+            }
+            if self.section == 2 && y >= 280 {
+                self.edit(h, x, y - 280, 0);
+                return;
+            }
+            if (150..186).contains(&y) {
                 for i in 0..3 {
                     if (16 + 112 * i..121 + 112 * i).contains(&x) {
                         self.change(h, 0, self.presets[i as usize]);
@@ -237,7 +331,7 @@ impl App {
                 let cy = if row == 0 {
                     118
                 } else {
-                    186 + 56 * (row as i32 - 1)
+                    274 + 56 * (row as i32 - 1)
                 };
                 if (y - cy).abs() <= 15 && (16..=348).contains(&x) {
                     self.drag = Some(row);
@@ -342,12 +436,20 @@ impl App {
         );
         text("Luma", 52, 14, 72, 21, WHITE, false, true);
         let count = self.displays.iter().filter(|d| d.online).count();
-        let status = if self.loading {
-            "Detectando…".into()
-        } else {
-            format!("{} de {} activas", count, self.displays.len())
-        };
-        text(&status, 122, 19, 128, 13, MUTED, false, false);
+        if self.error {
+            text("Error al guardar", 117, 19, 145, 13, GOLD, false, false);
+        } else if let Some((d, m, _)) = self.due {
+            text(
+                &format!("Próx. {} {}", LABELS[d], time(m)),
+                116,
+                19,
+                148,
+                13,
+                MUTED,
+                false,
+                false,
+            );
+        }
         text("↻", 272, 14, 32, 21, MUTED, false, false);
         text("×", 321, 12, 24, 24, MUTED, false, false);
         rect(12, 60, W - 24, 80, 20, PANEL);
@@ -363,39 +465,41 @@ impl App {
         };
         text(&label, 243, 68, 95, 20, GOLD, true, true);
         line(118, mean, count > 0);
-        for (i, d) in self.displays.iter().enumerate() {
-            let y = 148 + i as i32 * 56;
-            text(
-                &d.name,
-                26,
-                y,
-                222,
-                15,
-                if d.online { WHITE } else { MUTED },
-                false,
-                true,
-            );
-            let s = if d.online {
-                format!("{} %", d.level)
-            } else {
-                "Sin señal".into()
-            };
-            text(&s, 240, y, 98, 15, MUTED, true, false);
-            line(y + 38, d.level, d.online);
+        if self.section == 1 {
+            for (i, d) in self.displays.iter().enumerate() {
+                let y = 236 + i as i32 * 56;
+                text(
+                    &d.name,
+                    26,
+                    y,
+                    222,
+                    15,
+                    if d.online { WHITE } else { MUTED },
+                    false,
+                    true,
+                );
+                let s = if d.online {
+                    format!("{} %", d.level)
+                } else {
+                    "Sin señal".into()
+                };
+                text(&s, 240, y, 98, 15, MUTED, true, false);
+                line(y + 38, d.level, d.online);
+            }
+            if self.displays.is_empty() {
+                text(
+                    "Buscando pantallas con DDC/CI…",
+                    24,
+                    246,
+                    320,
+                    15,
+                    MUTED,
+                    false,
+                    false,
+                );
+            }
         }
-        if self.displays.is_empty() {
-            text(
-                "Buscando pantallas con DDC/CI…",
-                24,
-                160,
-                320,
-                15,
-                MUTED,
-                false,
-                false,
-            );
-        }
-        let y = self.height() - 52;
+        let y = 150;
         for i in 0..3 {
             let x = 16 + i * 112;
             let v = self.presets[i as usize];
@@ -411,6 +515,97 @@ impl App {
                 false,
                 true,
             );
+        }
+        for (id, y, title) in [(1, 196, "Pantallas"), (2, 236 + self.extra(), "Calendario")] {
+            rect(20, y, 324, 1, 0, 0x35373f);
+            text(title, 24, y + 7, 157, 15, WHITE, false, true);
+            let expanded = self.section == id;
+            let x = if id == 1 { 321 } else { 148 };
+            for k in 0..6 {
+                let dy = if expanded { k } else { 5 - k };
+                for side in [-1, 1] {
+                    rect(x + side * k, y + 17 + dy, 2, 2, 1, MUTED);
+                }
+            }
+            if id == 2 {
+                let on = self.plan.active;
+                text(
+                    if on { "Activo" } else { "Apagado" },
+                    185,
+                    y + 10,
+                    100,
+                    13,
+                    if on { GOLD } else { MUTED },
+                    true,
+                    false,
+                );
+                rect(296, y + 11, 42, 22, 22, if on { GOLD } else { 0x50535e });
+                rect(
+                    if on { 319 } else { 299 },
+                    y + 14,
+                    16,
+                    16,
+                    16,
+                    if on { BG } else { WHITE },
+                );
+            }
+        }
+        if self.section == 2 {
+            for i in 0..7 {
+                let x = 16 + i * 47;
+                let on = self.plan.days[i as usize];
+                rect(x, 281, 41, 33, 12, if on { 0x473b26 } else { PANEL });
+                text(
+                    DAYS[i as usize],
+                    x + 15,
+                    286,
+                    23,
+                    14,
+                    if on { GOLD } else { MUTED },
+                    false,
+                    true,
+                );
+            }
+            for i in 0..3 {
+                let y = 322 + i as i32 * 38;
+                let on = self.plan.enabled[i];
+                rect(20, y + 10, 17, 17, 6, if on { GOLD } else { 0x454751 });
+                if on {
+                    text("✓", 22, y + 7, 18, 14, BG, false, true);
+                }
+                text(
+                    &format!(
+                        "{}  {}%",
+                        ["Día", "Normal", "Noche"][i],
+                        self.presets[2 - i]
+                    ),
+                    48,
+                    y + 7,
+                    125,
+                    14,
+                    if on { WHITE } else { MUTED },
+                    false,
+                    true,
+                );
+                for (x, label) in [(179, "−"), (306, "+")] {
+                    rect(x, y + 3, 36, 31, 12, PANEL);
+                    text(label, x + 11, y + 4, 26, 19, WHITE, false, false);
+                }
+                text(
+                    &time(self.plan.times[i]),
+                    237,
+                    y + 5,
+                    68,
+                    17,
+                    if on { WHITE } else { MUTED },
+                    false,
+                    true,
+                );
+            }
+            for (x, title) in [(16, "Lunes a viernes"), (184, "Todos los días")] {
+                rect(x, 442, 162, 32, 12, PANEL);
+                text(title, x + 32, 447, 126, 14, WHITE, false, true);
+            }
         }
         BitBlt(dst, 0, 0, width, height, dc, 0, 0, SRCCOPY);
         SelectObject(dc, old);
@@ -464,13 +659,18 @@ unsafe extern "system" fn wnd(h: HWND, msg: u32, wp: usize, lp: isize) -> isize 
                 ShowWindow(h, SW_HIDE);
             }
             WM_CAPTURECHANGED => app.drag = None,
+            WM_TIMECHANGE => app.arm(h),
             WM_DISPLAYCHANGE | WM_DEVICECHANGE | WM_POWERBROADCAST => {
+                if msg == WM_POWERBROADCAST {
+                    app.arm(h);
+                }
                 app.retries = 3;
                 SetTimer(h, 3, 2000, None);
             }
             WM_TIMER => {
                 KillTimer(h, wp);
                 match wp {
+                    5 => app.tick(h),
                     2 => {
                         let _ = app.tx.send(Job::Verify(app.seq));
                     }
@@ -501,6 +701,15 @@ unsafe extern "system" fn wnd(h: HWND, msg: u32, wp: usize, lp: isize) -> isize 
                 let mut p: POINT = zeroed();
                 GetCursorPos(&mut p);
                 ScreenToClient(h, &mut p);
+                if msg == WM_MOUSEWHEEL && app.section == 2 && (p.y as f32 / app.scale) >= 196. {
+                    app.edit(
+                        h,
+                        (p.x as f32 / app.scale) as i32,
+                        (p.y as f32 / app.scale) as i32 - 280,
+                        step / 5,
+                    );
+                    return true;
+                }
                 let row = if msg == WM_MOUSEWHEEL {
                     app.row((p.y as f32 / app.scale) as i32).unwrap_or(0)
                 } else {
@@ -594,6 +803,10 @@ fn main() {
             })
         });
         let mut app = App {
+            section: 0,
+            plan: Plan::load(),
+            due: None,
+            error: false,
             tx,
             rx,
             seq: 0,
@@ -608,6 +821,7 @@ fn main() {
         };
         app.tray(h, NIM_ADD);
         app.scan(h);
+        app.arm(h);
         APP.with(|s| *s.borrow_mut() = Some(app));
         if args.iter().any(|a| a == "--show") {
             PostMessageW(h, WM_APP, 0, 0);
